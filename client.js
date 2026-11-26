@@ -75,10 +75,12 @@ window.__ModuleLoader__.load({
       { id: 'multi_male_tiancaitongsheng_v3_uranus_bigtts', label: '天才童声' },
       { id: 'multi_male_naiqimengwa_v3_uranus_bigtts', label: '奶气萌娃' },
     ];
-    const player = { audio: null, cancelled: false, settle: null };
+    const player = { audio: null, cancelled: false, settle: null, token: 0 };
 
     function stopSpeech() {
       player.cancelled = true;
+      // Invalidate any playback loop still awaiting a chunk.
+      player.token += 1;
       if (player.audio) {
         try { player.audio.pause(); } catch (error) { /* already stopped */ }
         player.audio = null;
@@ -149,17 +151,27 @@ window.__ModuleLoader__.load({
      * silently replaced by the system voice.
      */
     async function speakText(text, voice, rate, done, onStatus) {
+      const token = player.token + 1;
+      player.token = token;
       player.cancelled = false;
+      const active = () => !player.cancelled && player.token === token;
       const report = typeof onStatus === 'function' ? onStatus : () => {};
       let played = false;
       let problem = '';
       for (const chunk of splitSentences(text)) {
-        if (player.cancelled) { done(); return; }
+        if (!active()) { done(); return; }
         let blob;
         try {
           report('合成中…');
-          const response = await fetch('/linglong-voice/tts?text=' + encodeURIComponent(chunk)
-            + '&voice=' + encodeURIComponent(voice) + '&rate=' + encodeURIComponent(rate));
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 25000);
+          let response;
+          try {
+            response = await fetch('/linglong-voice/tts?text=' + encodeURIComponent(chunk)
+              + '&voice=' + encodeURIComponent(voice) + '&rate=' + encodeURIComponent(rate), { signal: controller.signal });
+          } finally {
+            clearTimeout(timer);
+          }
           if (!response.ok) {
             problem = 'HTTP ' + response.status + ' ' + (await response.text().catch(() => '')).slice(0, 120);
             break;
@@ -177,7 +189,7 @@ window.__ModuleLoader__.load({
           problem = '播放被拒 ' + String((error && error.message) || error);
           break;
         }
-        if (player.cancelled) { done(); return; }
+        if (!active()) { done(); return; }
       }
       if (!played) {
         report('音色合成失败（' + problem + '），请检查 API Key');
@@ -194,6 +206,9 @@ window.__ModuleLoader__.load({
     const IDLE_OPTIONS = [10, 15, 30, 60, 120];
 
     const DEFAULT_LANG = 'auto';
+    /** Wake word and barge-in always use auto detection, so changing the dialog
+     *  language (e.g. English) cannot break the wake phrase. */
+    const KEYWORD_LANG = 'auto';
     const LANGS = [
       { id: 'auto', label: '自动' },
       { id: 'zh', label: '中文' },
@@ -333,8 +348,9 @@ window.__ModuleLoader__.load({
     // composer, and two capture loops would each send the same sentence.
     const claimedSessions = new Map();
     const spokenBySession = new Map();
-    let lastSubmitText = '';
-    let lastSubmitAt = 0;
+    // Duplicate-submit guard is per Session: two Sessions may legitimately send
+    // the same sentence at the same time.
+    const submissionLog = new Map();
 
     function nodeBlocks(node) {
       const data = node && node.data;
@@ -519,7 +535,12 @@ window.__ModuleLoader__.load({
         recorder.onstop = () => {
           resolve(chunks.length > 0 ? new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }) : null);
         };
-        recorder.start();
+        try {
+          recorder.start();
+        } catch (error) {
+          resolve(null);
+          return;
+        }
         const buffer = new Float32Array(analyser.fftSize);
         const startedAt = performance.now();
         let heardAt = 0;
@@ -573,7 +594,7 @@ window.__ModuleLoader__.load({
             let text = '';
             try {
               const wav = await toWave(blob);
-              const result = await transcribeRef.current({ audioBase64: toBase64(wav), language: langRef.current });
+              const result = await transcribeRef.current({ audioBase64: toBase64(wav), language: KEYWORD_LANG });
               if (result && result.ok) text = String((result.value && result.value.text) || '');
             } catch (error) { text = ''; }
             if (wakeRef.current.active) {
@@ -636,7 +657,7 @@ window.__ModuleLoader__.load({
             let text = '';
             try {
               const wav = await toWave(blob);
-              const result = await transcribeRef.current({ audioBase64: toBase64(wav), language: langRef.current });
+              const result = await transcribeRef.current({ audioBase64: toBase64(wav), language: KEYWORD_LANG });
               if (result && result.ok) text = String((result.value && result.value.text) || '');
             } catch (error) { text = ''; }
             if (!target.active || !activeRef.current) return;
@@ -649,12 +670,12 @@ window.__ModuleLoader__.load({
 
       const submitText = React.useCallback(async (text) => {
         const now = Date.now();
-        if (text === lastSubmitText && now - lastSubmitAt < 60000) {
+        const previous = submissionLog.get(sessionKey);
+        if (previous && previous.text === text && now - previous.at < 60000) {
           setStatus('重复发送已拦截');
           return;
         }
-        lastSubmitText = text;
-        lastSubmitAt = now;
+        submissionLog.set(sessionKey, { text, at: now });
         spokenBySession.delete(sessionKey);
         answeringRef.current = false;
         interruptedRef.current = false;
@@ -839,8 +860,7 @@ window.__ModuleLoader__.load({
         } catch (error) {
           problem = '启动下载失败: ' + String((error && error.message) || error);
         }
-        let stuck = 0;
-        for (let attempt = 0; attempt < 600; attempt++) {
+        for (let attempt = 0; attempt < 600; attempt += 1) {
           if (!activeRef.current) return;
           if (attempt > 0 && attempt % 4 === 0) {
             try { await prepare(); } catch (error) { /* reported below */ }
