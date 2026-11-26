@@ -14,15 +14,15 @@ plugin_manager install_bundle <本文件夹的绝对路径>
 
 **方式 B：装打包好的 tgz**
 ```
-plugin_manager install_bundle <本文件夹>/dist/local-dsh-voice-duplex-0.2.1.tgz
+plugin_manager install_bundle <本文件夹>/dist/dsh-linglong-voice-0.3.0.tgz
 ```
 
 装完**重启一次 DSH**（Host 侧要注册路由），然后刷新页面。
 
 ## 首次配置
 
-1. 打开输入框下方语音栏右侧的 ⚙
-2. 把豆包语音合成 3.0 的 API Key 粘进去，点保存（存到本机 `~/.dsh/voice-duplex.json`，不上传任何地方）
+1. 打开顶栏「🎙 玲珑语音」或输入框下方语音栏右侧的 ⚙
+2. 把豆包语音合成 3.0 的 API Key 粘进去，点保存（存到本机 `~/.dsh/linglong-voice.json`）
 3. 点「开始语音对话」即可
 
 ## 面板怎么用
@@ -30,7 +30,7 @@ plugin_manager install_bundle <本文件夹>/dist/local-dsh-voice-duplex-0.2.1.t
 | 控件 | 作用 |
 |---|---|
 | 🎙 / ■ | 进入或退出语音对话循环 |
-| 音色 | 18 个中文音色（团子、Vivi、小何、云舟、刘天、东方浩然……） |
+| 音色 | 18 个中文音色（团子、Vivi、小何、云舟、刘飞、东方浩然……） |
 | 语速 | 1–2 倍，实时生效 |
 | 识别 | 自动 / 中文 / English / 粤语 / 日语 / 韩语 |
 | 静默 | 唤醒后多久没说话就退出聆听，10–120 秒 |
@@ -40,7 +40,7 @@ plugin_manager install_bundle <本文件夹>/dist/local-dsh-voice-duplex-0.2.1.t
 
 ## 打断方式
 
-朗读过程中**再说一次唤醒词**就会立刻停下并回到聆听。这不是靠音量判断，所以环境噪音、咳嗽不会误触发；改唤醒词时打断词同步变化。
+朗读过程中**再说一次唤醒词**就会立刻停下并回到聆听。不靠音量判断，环境噪音、咳嗽不会误触发；改唤醒词时打断词同步变化。
 
 ## 故障排查
 
@@ -49,4 +49,4 @@ plugin_manager install_bundle <本文件夹>/dist/local-dsh-voice-duplex-0.2.1.t
 | 面板不出现 | 没装官方语音输入包 |
 | 状态栏提示「音色合成失败」 | API Key 错误或未开通语音合成 3.0 |
 | 第一次唤醒慢 | 本地识别模型冷启动，勾选语音唤醒后会自动预热 |
-| 按 Esc / ■ 也停不住 | 不可能，这是本地停播，不依赖网络 |
+| 顶栏改了音色，会话面板没变 | 刷新页面；两处面板共享设置，正常情况下会实时同步 |

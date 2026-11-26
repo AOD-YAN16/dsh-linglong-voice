@@ -1,5 +1,5 @@
 /**
- * Host half of the voice-duplex bundle.
+ * Host half of the Linglong Voice bundle (玲珑语音).
  *
  * Proxies Doubao TTS 3.0 (Volcengine) so the browser never sees the API key,
  * and publishes the voice roster the panel offers.
@@ -10,7 +10,9 @@ import { dirname, join } from 'node:path'
 
 const ENDPOINT = 'https://voice.cn-beijing.volces.com/api/v3/text-to-speech'
 const MODEL_ID = 'doubao-seed-tts-3.0'
-const CONFIG_PATH = join(homedir(), '.dsh', 'voice-duplex.json')
+const ROUTE_PREFIX = '/linglong-voice'
+const CONFIG_PATH = join(homedir(), '.dsh', 'linglong-voice.json')
+const LEGACY_CONFIG_PATH = join(homedir(), '.dsh', 'voice-duplex.json')
 
 /** Voices confirmed usable with the 3.0 endpoint. */
 const VOICES = [
@@ -37,7 +39,13 @@ const VOICES = [
 export const inject = ['webServer']
 
 async function loadConfig() {
-  const raw = await readFile(CONFIG_PATH, 'utf8')
+  let raw
+  try {
+    raw = await readFile(CONFIG_PATH, 'utf8')
+  } catch (error) {
+    // Migrate a config saved by the pre-rename bundle.
+    raw = await readFile(LEGACY_CONFIG_PATH, 'utf8')
+  }
   const parsed = JSON.parse(raw)
   if (!parsed || typeof parsed.apiKey !== 'string' || parsed.apiKey.length === 0) {
     throw new Error('missing apiKey in ' + CONFIG_PATH)
@@ -104,17 +112,17 @@ async function synthesize(text, voice, speed) {
 
 async function resource(request) {
   const url = new URL(request.url)
-  if (url.pathname === '/voice-duplex/voices') {
+  if (url.pathname === ROUTE_PREFIX + '/voices') {
     let configured = true
     try { await loadConfig() } catch (error) { configured = false }
     return json({ configured, voices: VOICES, model: MODEL_ID })
   }
-  if (url.pathname === '/voice-duplex/config') {
+  if (url.pathname === ROUTE_PREFIX + '/config') {
     let configured = true
     try { await loadConfig() } catch (error) { configured = false }
     return json({ configured, path: CONFIG_PATH })
   }
-  if (url.pathname !== '/voice-duplex/tts') return new Response('not found', { status: 404 })
+  if (url.pathname !== ROUTE_PREFIX + '/tts') return new Response('not found', { status: 404 })
   const text = (url.searchParams.get('text') || '').trim()
   if (!text) return new Response('text required', { status: 400 })
   const voice = url.searchParams.get('voice') || VOICES[0].id
@@ -172,6 +180,6 @@ async function configHandler(req, res) {
 }
 
 export function apply(ctx) {
-  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/voice-duplex', resource }))
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/voice-duplex/config', handler: configHandler }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: ROUTE_PREFIX, resource }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_PREFIX + '/config', handler: configHandler }))
 }

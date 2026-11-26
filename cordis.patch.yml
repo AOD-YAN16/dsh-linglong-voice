@@ -1,3 +1,3 @@
 - insert:
-    - id: voice-duplex
-      name: '@local/dsh-voice-duplex'
+    - id: linglong-voice
+      name: 'dsh-linglong-voice'

@@ -1,6 +1,8 @@
-# dsh-voice-duplex
+# 玲珑语音 · Linglong Voice
 
 DSH（DeepSeek Harness）的语音对讲插件：点按钮或喊唤醒词开始，你一句我一句，回答用豆包语音合成 3.0 念出来，朗读中再喊一次唤醒词即可打断。
+
+> 玲珑系列（Linglong）的第一个插件。后续插件沿用 `dsh-linglong-*` 命名。
 
 ## 功能
 
@@ -11,7 +13,9 @@ DSH（DeepSeek Harness）的语音对讲插件：点按钮或喊唤醒词开始�
 - **语速 1–2×**：通过 `voice_settings.speed` 传给服务端
 - **多语言识别**：自动 / 中文 / English / 粤语 / 日语 / 韩语
 - **静默退出**：唤醒后 10–120 秒无声音自动退出聆听
-- **设置内填写 API Key**：存于本机 `~/.dsh/voice-duplex.json`，浏览器拿不到
+- **全局设置入口**：顶栏「🎙 玲珑语音」按钮，不打开会话也能配置
+- **设置实时同步**：顶栏与输入框下方两处面板共享同一份设置
+- **API Key 存本机**：`~/.dsh/linglong-voice.json`，浏览器拿不到
 
 ## 前置条件
 
@@ -31,9 +35,11 @@ plugin_manager install_bundle <本仓库目录或 dist/*.tgz>
 
 装完**重启一次 DSH**，刷新页面。
 
+从旧版 `dsh-voice-duplex` 升级：先卸载旧包，再装本包；旧的 API Key 与本地设置会自动迁移。
+
 ## 配置
 
-1. 面板右侧 ⚙ → 粘贴豆包语音合成 3.0 的 API Key → 保存
+1. 顶栏「🎙 玲珑语音」或输入框下方 ⚙ → 粘贴豆包语音合成 3.0 的 API Key → 保存
 2. 在 [豆包语音控制台](https://console.volcengine.com/speech/app) 的「API Key」页创建 key；应用需开通「语音合成 3.0」
 
 ## 实现要点
@@ -43,13 +49,7 @@ plugin_manager install_bundle <本仓库目录或 dist/*.tgz>
 - 打断：朗读时开一路本地识别循环，命中唤醒词即停播
 - Agent 与工具链完全复用 DSH 自身，不替换对话模型
 
-架构细节见 [docs/方案.md](docs/方案.md)，安装与排障见 [INSTALL.md](INSTALL.md)。
-
-## 注意
-
-- 云端合成失败会在状态栏提示原因，不会静默退回系统语音
-- API Key 只存本机，请勿把 `~/.dsh/voice-duplex.json` 分享出去
-- 若要发布到 npm，请把 `package.json` 的 `name` 与 `client.js` 里的模块 id 同时改名，二者必须一致
+安装与排障见 [INSTALL.md](INSTALL.md)，发布步骤见 [PUBLISH.md](PUBLISH.md)。
 
 ## License
 

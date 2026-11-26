@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-voice-duplex',
+  id: 'dsh-linglong-voice',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -51,9 +51,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const RATE_KEY = 'voice-duplex.rate';
+    const RATE_KEY = 'linglong-voice.rate';
     const DEFAULT_RATE = 1.35;
-    const VOICE_KEY = 'voice-duplex.voice';
+    const VOICE_KEY = 'linglong-voice.voice';
     const DEFAULT_VOICE = 'multi_female_tuanzi_v3_uranus_bigtts';
     const VOICE_OPTIONS = [
       { id: 'multi_female_tuanzi_v3_uranus_bigtts', label: '团子·女声' },
@@ -158,7 +158,7 @@ window.__ModuleLoader__.load({
         let blob;
         try {
           report('合成中…');
-          const response = await fetch('/voice-duplex/tts?text=' + encodeURIComponent(chunk)
+          const response = await fetch('/linglong-voice/tts?text=' + encodeURIComponent(chunk)
             + '&voice=' + encodeURIComponent(voice) + '&rate=' + encodeURIComponent(rate));
           if (!response.ok) {
             problem = 'HTTP ' + response.status + ' ' + (await response.text().catch(() => '')).slice(0, 120);
@@ -187,9 +187,9 @@ window.__ModuleLoader__.load({
       done();
     }
 
-    const WAKE_WORD_KEY = 'voice-duplex.wakeword';
-    const LANG_KEY = 'voice-duplex.language';
-    const IDLE_KEY = 'voice-duplex.idle';
+    const WAKE_WORD_KEY = 'linglong-voice.wakeword';
+    const LANG_KEY = 'linglong-voice.language';
+    const IDLE_KEY = 'linglong-voice.idle';
     const DEFAULT_IDLE_SECONDS = 15;
     const IDLE_OPTIONS = [10, 15, 30, 60, 120];
 
@@ -208,7 +208,7 @@ window.__ModuleLoader__.load({
      * One shared settings store for every entry point: the session panel and the
      * header panel both read it and both write through it, so changes sync live.
      */
-    const SETTINGS_KEY = 'voice-duplex.settings.v1';
+    const SETTINGS_KEY = 'linglong-voice.settings.v1';
     const settingsListeners = new Set();
     const settingsState = {
       voice: DEFAULT_VOICE,
@@ -218,11 +218,13 @@ window.__ModuleLoader__.load({
     };
     (function loadSettings() {
       try {
-        const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null') || {};
-        const legacyVoice = localStorage.getItem(VOICE_KEY);
-        const legacyRate = Number(localStorage.getItem(RATE_KEY));
-        const legacyLang = localStorage.getItem(LANG_KEY);
-        const legacyIdle = Number(localStorage.getItem(IDLE_KEY));
+        const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null')
+          || JSON.parse(localStorage.getItem('voice-duplex.settings.v1') || 'null')
+          || {};
+        const legacyVoice = localStorage.getItem(VOICE_KEY) || localStorage.getItem('voice-duplex.voice');
+        const legacyRate = Number(localStorage.getItem(RATE_KEY) || localStorage.getItem('voice-duplex.rate'));
+        const legacyLang = localStorage.getItem(LANG_KEY) || localStorage.getItem('voice-duplex.language');
+        const legacyIdle = Number(localStorage.getItem(IDLE_KEY) || localStorage.getItem('voice-duplex.idle'));
         const voice = stored.voice || legacyVoice;
         if (voice && VOICE_OPTIONS.some((option) => option.id === voice)) settingsState.voice = voice;
         const rate = Number.isFinite(stored.rate) ? stored.rate : legacyRate;
@@ -410,7 +412,11 @@ window.__ModuleLoader__.load({
       const lang = shared.lang;
       const idleSeconds = shared.idle;
       const [wakeEnabled, setWakeEnabled] = React.useState(() => {
-        try { return localStorage.getItem('voice-duplex.wake') === '1'; } catch (error) { return false; }
+        try {
+          const stored = localStorage.getItem('linglong-voice.wake');
+          if (stored !== null) return stored === '1';
+          return localStorage.getItem('voice-duplex.wake') === '1';
+        } catch (error) { return false; }
       });
       const [wakeWord, setWakeWord] = React.useState(() => {
         try { return localStorage.getItem(WAKE_WORD_KEY) || DEFAULT_WAKE_WORD; } catch (error) { return DEFAULT_WAKE_WORD; }
@@ -438,7 +444,7 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         let cancelled = false;
-        fetch('/voice-duplex/voices')
+        fetch('/linglong-voice/voices')
           .then((response) => (response.ok ? response.json() : undefined))
           .then((data) => { if (!cancelled && data) markConfigured(data.configured !== false); })
           .catch(() => { if (!cancelled) markConfigured(false); });
@@ -447,7 +453,7 @@ window.__ModuleLoader__.load({
 
       const saveKey = async () => {
         try {
-          const response = await fetch('/voice-duplex/config', {
+          const response = await fetch('/linglong-voice/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ apiKey: keyDraft }),
@@ -1045,7 +1051,7 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           onClick: () => { setShowSettings(!showSettings); setSaveMsg(''); },
-          title: '语音设置',
+          title: '玲珑语音设置',
           style: {
             padding: '3px 8px', borderRadius: '8px', cursor: 'pointer',
             border: '1px solid transparent', background: showSettings ? 'rgba(127,127,127,0.12)' : 'transparent',
@@ -1093,7 +1099,7 @@ window.__ModuleLoader__.load({
               onChange: (event) => {
                 const checked = event.target.checked;
                 setWakeEnabled(checked);
-                try { localStorage.setItem('voice-duplex.wake', checked ? '1' : '0'); } catch (error) { /* storage disabled */ }
+                try { localStorage.setItem('linglong-voice.wake', checked ? '1' : '0'); } catch (error) { /* storage disabled */ }
               },
             }),
             '语音唤醒'),
@@ -1139,7 +1145,7 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         let cancelled = false;
-        fetch('/voice-duplex/config')
+        fetch('/linglong-voice/config')
           .then((response) => (response.ok ? response.json() : undefined))
           .then((data) => { if (!cancelled && data) markConfigured(data.configured !== false); })
           .catch(() => { if (!cancelled) markConfigured(false); });
@@ -1148,7 +1154,7 @@ window.__ModuleLoader__.load({
 
       const saveKey = async () => {
         try {
-          const response = await fetch('/voice-duplex/config', {
+          const response = await fetch('/linglong-voice/config', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ apiKey: keyDraft }),
@@ -1176,7 +1182,7 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           onClick: () => { setOpen(!open); setMessage(''); },
-          title: '语音设置：音色、语速、识别语言、API Key',
+          title: '玲珑语音：音色、语速、识别语言、API Key',
           style: {
             display: 'flex', alignItems: 'center', gap: '5px',
             padding: '4px 12px', borderRadius: '999px', cursor: 'pointer',
@@ -1186,7 +1192,7 @@ window.__ModuleLoader__.load({
             fontSize: '12px', fontWeight: 600, lineHeight: '16px',
             transition: 'background 120ms ease, color 120ms ease',
           },
-        }, '🎙', h('span', null, '语音设置')),
+        }, '🎙', h('span', null, '玲珑语音')),
         open && h('div', {
           style: {
             position: 'absolute', top: '28px', left: 0, zIndex: 50, display: 'flex', flexDirection: 'column',
@@ -1273,7 +1279,7 @@ window.__ModuleLoader__.load({
           };
           scope.slots.inject('conversation.composer.dock', () => scope.slots.register({
             name: 'conversation.composer.dock',
-            id: 'voice-duplex',
+            id: 'linglong-voice',
             order: 0,
             inject: () => actions,
           }, Panel));
@@ -1282,7 +1288,7 @@ window.__ModuleLoader__.load({
           try {
             scope.slots.inject('conversation.header.leading', () => scope.slots.register({
               name: 'conversation.header.leading',
-              id: 'voice-duplex-settings',
+              id: 'linglong-voice-settings',
             }, HeaderSettings));
           } catch (error) { /* header slot unavailable */ }
         });

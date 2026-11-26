@@ -1,10 +1,10 @@
 {
-  "name": "@local/dsh-voice-duplex",
-  "version": "0.2.1",
-  "description": "语音对讲插件：语音/按钮唤醒、自动断句、语音回答（豆包 TTS 3.0）",
+  "name": "dsh-linglong-voice",
+  "version": "0.3.0",
+  "description": "玲珑语音（Linglong Voice）：DSH 语音对讲插件，语音唤醒、唤醒词打断、豆包 TTS 3.0 音色",
   "type": "module",
   "license": "MIT",
-  "keywords": ["dsh", "dsh-plugin", "voice", "tts", "speech"],
+  "keywords": ["dsh", "dsh-plugin", "linglong", "voice", "tts", "speech"],
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
