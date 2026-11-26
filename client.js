@@ -253,6 +253,26 @@ window.__ModuleLoader__.load({
       return { ...settingsState };
     }
 
+    /** Shared "is an API Key stored" flag, so both panels show the same state. */
+    const configListeners = new Set();
+    const configState = { configured: null };
+    function markConfigured(value) {
+      if (configState.configured === value) return;
+      configState.configured = value;
+      for (const listener of configListeners) {
+        try { listener(); } catch (error) { /* listener failed */ }
+      }
+    }
+    function useConfiguredFlag() {
+      const [, force] = React.useState(0);
+      React.useEffect(() => {
+        const listener = () => force((count) => count + 1);
+        configListeners.add(listener);
+        return () => { configListeners.delete(listener); };
+      }, []);
+      return configState.configured;
+    }
+
     function normalizeSpeech(text) {
       return String(text || '')
         .replace(/[\s，。、！？,.!?~…—:：;；"'“”‘’（）()\[\]【】]/g, '')
@@ -420,8 +440,8 @@ window.__ModuleLoader__.load({
         let cancelled = false;
         fetch('/voice-duplex/voices')
           .then((response) => (response.ok ? response.json() : undefined))
-          .then((data) => { if (!cancelled && data) setConfigured(data.configured !== false); })
-          .catch(() => { if (!cancelled) setConfigured(false); });
+          .then((data) => { if (!cancelled && data) markConfigured(data.configured !== false); })
+          .catch(() => { if (!cancelled) markConfigured(false); });
         return () => { cancelled = true; };
       }, []);
 
@@ -435,7 +455,7 @@ window.__ModuleLoader__.load({
           const data = await response.json().catch(() => ({}));
           if (!response.ok) { setSaveMsg('保存失败: ' + (data.error || response.status)); return; }
           setSaveMsg('已保存，重新说话即生效');
-          setConfigured(true);
+          markConfigured(true);
           setKeyDraft('');
         } catch (error) {
           setSaveMsg('保存失败: ' + String((error && error.message) || error));
@@ -445,7 +465,8 @@ window.__ModuleLoader__.load({
       const chatRef = React.useRef(chat);
       const [showSettings, setShowSettings] = React.useState(false);
       const [keyDraft, setKeyDraft] = React.useState('');
-      const [configured, setConfigured] = React.useState(true);
+      const configuredFlag = useConfiguredFlag();
+      const configured = configuredFlag !== false;
       const [saveMsg, setSaveMsg] = React.useState('');
       const audioRef = React.useRef({ stream: null, context: null, recorder: null, raf: 0 });
       chatRef.current = chat;
@@ -1112,15 +1133,16 @@ window.__ModuleLoader__.load({
       const lang = shared.lang;
       const idle = shared.idle;
       const [keyDraft, setKeyDraft] = React.useState('');
-      const [configured, setConfigured] = React.useState(true);
+      const configuredFlag = useConfiguredFlag();
+      const configured = configuredFlag !== false;
       const [message, setMessage] = React.useState('');
 
       React.useEffect(() => {
         let cancelled = false;
         fetch('/voice-duplex/config')
           .then((response) => (response.ok ? response.json() : undefined))
-          .then((data) => { if (!cancelled && data) setConfigured(data.configured !== false); })
-          .catch(() => { if (!cancelled) setConfigured(false); });
+          .then((data) => { if (!cancelled && data) markConfigured(data.configured !== false); })
+          .catch(() => { if (!cancelled) markConfigured(false); });
         return () => { cancelled = true; };
       }, []);
 
@@ -1133,7 +1155,7 @@ window.__ModuleLoader__.load({
           });
           const data = await response.json().catch(() => ({}));
           if (!response.ok) { setMessage('保存失败: ' + (data.error || response.status)); return; }
-          setConfigured(true);
+          markConfigured(true);
           setKeyDraft('');
           setMessage('已保存');
         } catch (error) {
