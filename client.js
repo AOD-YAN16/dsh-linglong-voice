@@ -1152,13 +1152,17 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           onClick: () => { setOpen(!open); setMessage(''); },
-          title: '语音设置',
+          title: '语音设置：音色、语速、识别语言、API Key',
           style: {
-            padding: '3px 8px', borderRadius: '8px', cursor: 'pointer',
-            border: '1px solid transparent', background: open ? 'rgba(127,127,127,0.12)' : 'transparent',
-            color: 'inherit', fontSize: '13px', opacity: 0.75,
+            display: 'flex', alignItems: 'center', gap: '5px',
+            padding: '4px 12px', borderRadius: '999px', cursor: 'pointer',
+            border: '1px solid var(--dsh-accent, #247bbf)',
+            background: open ? 'var(--dsh-accent, #247bbf)' : 'rgba(36,123,191,0.10)',
+            color: open ? '#fff' : 'var(--dsh-accent, #247bbf)',
+            fontSize: '12px', fontWeight: 600, lineHeight: '16px',
+            transition: 'background 120ms ease, color 120ms ease',
           },
-        }, '🎙'),
+        }, '🎙', h('span', null, '语音设置')),
         open && h('div', {
           style: {
             position: 'absolute', top: '28px', left: 0, zIndex: 50, display: 'flex', flexDirection: 'column',
