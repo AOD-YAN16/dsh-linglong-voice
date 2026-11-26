@@ -1082,6 +1082,133 @@ window.__ModuleLoader__.load({
           saveMsg && h('span', { style: { opacity: 0.7 } }, saveMsg))));
     }
 
+    /** Compact settings entry in the global header: works without an open Session. */
+    function HeaderSettings() {
+      const [open, setOpen] = React.useState(false);
+      const [voice, setVoice] = React.useState(() => {
+        try {
+          const stored = localStorage.getItem(VOICE_KEY);
+          return stored && VOICE_OPTIONS.some((option) => option.id === stored) ? stored : DEFAULT_VOICE;
+        } catch (error) { return DEFAULT_VOICE; }
+      });
+      const [rate, setRate] = React.useState(() => {
+        try {
+          const stored = Number(localStorage.getItem(RATE_KEY));
+          return Number.isFinite(stored) && stored >= 1 ? stored : DEFAULT_RATE;
+        } catch (error) { return DEFAULT_RATE; }
+      });
+      const [lang, setLang] = React.useState(() => {
+        try {
+          const stored = localStorage.getItem(LANG_KEY);
+          return stored && LANGS.some((item) => item.id === stored) ? stored : DEFAULT_LANG;
+        } catch (error) { return DEFAULT_LANG; }
+      });
+      const [idle, setIdle] = React.useState(() => {
+        try {
+          const stored = Number(localStorage.getItem(IDLE_KEY));
+          return IDLE_OPTIONS.includes(stored) ? stored : DEFAULT_IDLE_SECONDS;
+        } catch (error) { return DEFAULT_IDLE_SECONDS; }
+      });
+      const [keyDraft, setKeyDraft] = React.useState('');
+      const [configured, setConfigured] = React.useState(true);
+      const [message, setMessage] = React.useState('');
+
+      React.useEffect(() => {
+        let cancelled = false;
+        fetch('/voice-duplex/config')
+          .then((response) => (response.ok ? response.json() : undefined))
+          .then((data) => { if (!cancelled && data) setConfigured(data.configured !== false); })
+          .catch(() => { if (!cancelled) setConfigured(false); });
+        return () => { cancelled = true; };
+      }, []);
+
+      const saveKey = async () => {
+        try {
+          const response = await fetch('/voice-duplex/config', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ apiKey: keyDraft }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) { setMessage('保存失败: ' + (data.error || response.status)); return; }
+          setConfigured(true);
+          setKeyDraft('');
+          setMessage('已保存');
+        } catch (error) {
+          setMessage('保存失败: ' + String((error && error.message) || error));
+        }
+      };
+
+      const fieldStyle = {
+        fontSize: '12px', padding: '3px 8px', borderRadius: '8px',
+        border: '1px solid var(--dsh-border, rgba(127,127,127,0.35))',
+        background: 'transparent', color: 'inherit', outline: 'none',
+      };
+      const remember = (storageKey, value) => {
+        try { localStorage.setItem(storageKey, String(value)); } catch (error) { /* storage disabled */ }
+      };
+
+      return h('div', { style: { position: 'relative', display: 'flex', alignItems: 'center' } },
+        h('button', {
+          type: 'button',
+          onClick: () => { setOpen(!open); setMessage(''); },
+          title: '语音设置',
+          style: {
+            padding: '3px 8px', borderRadius: '8px', cursor: 'pointer',
+            border: '1px solid transparent', background: open ? 'rgba(127,127,127,0.12)' : 'transparent',
+            color: 'inherit', fontSize: '13px', opacity: 0.75,
+          },
+        }, '🎙'),
+        open && h('div', {
+          style: {
+            position: 'absolute', top: '28px', left: 0, zIndex: 50, display: 'flex', flexDirection: 'column',
+            gap: '8px', padding: '10px 12px', borderRadius: '12px', minWidth: '320px',
+            background: 'var(--dsh-surface, #ffffff)', color: 'inherit',
+            border: '1px solid var(--dsh-border, rgba(127,127,127,0.35))',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.18)', fontSize: '12px',
+          },
+        },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+            h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '音色'),
+            h('select', {
+              value: voice,
+              onChange: (event) => { setVoice(event.target.value); remember(VOICE_KEY, event.target.value); },
+              style: { ...fieldStyle, maxWidth: '200px' },
+            }, VOICE_OPTIONS.map((option) => h('option', { key: option.id, value: option.id }, option.label)))),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+            h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '语速'),
+            h('select', {
+              value: String(rate),
+              onChange: (event) => { setRate(Number(event.target.value)); remember(RATE_KEY, event.target.value); },
+              style: fieldStyle,
+            }, [1, 1.2, 1.35, 1.5, 1.75, 2].map((value) => h('option', { key: String(value), value: String(value) }, '×' + value))),
+            h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '识别'),
+            h('select', {
+              value: lang,
+              onChange: (event) => { setLang(event.target.value); remember(LANG_KEY, event.target.value); },
+              style: fieldStyle,
+            }, LANGS.map((item) => h('option', { key: item.id, value: item.id }, item.label)))),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+            h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '静默'),
+            h('select', {
+              value: String(idle),
+              onChange: (event) => { setIdle(Number(event.target.value)); remember(IDLE_KEY, event.target.value); },
+              style: fieldStyle,
+            }, IDLE_OPTIONS.map((seconds) => h('option', { key: String(seconds), value: String(seconds) }, seconds + ' 秒')))),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+            h('span', { style: { opacity: 0.6 } }, configured ? 'API Key 已配置' : '未配置 API Key'),
+            h('input', {
+              type: 'password',
+              value: keyDraft,
+              placeholder: '粘贴豆包 API Key',
+              onChange: (event) => { setKeyDraft(event.target.value); },
+              style: { ...fieldStyle, width: '180px' },
+            }),
+            h('button', { type: 'button', onClick: () => { saveKey(); }, style: { ...fieldStyle, cursor: 'pointer' } }, '保存')),
+          message && h('div', { style: { opacity: 0.7 } }, message),
+          h('div', { style: { opacity: 0.55 } }, '开会话后才会出现语音对话按钮')));
+    }
+
     return {
       inject: ['remote', 'slots'],
       apply(ctx) {
@@ -1110,6 +1237,11 @@ window.__ModuleLoader__.load({
             order: 0,
             inject: () => actions,
           }, Panel));
+          // Global entry: available on the blank/new-session page too.
+          scope.slots.inject('conversation.header.leading', () => scope.slots.register({
+            name: 'conversation.header.leading',
+            id: 'voice-duplex-settings',
+          }, HeaderSettings));
         });
         return () => { ui.dispose(); };
       },
