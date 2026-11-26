@@ -192,6 +192,55 @@ window.__ModuleLoader__.load({
     const IDLE_KEY = 'voice-duplex.idle';
     const DEFAULT_IDLE_SECONDS = 15;
     const IDLE_OPTIONS = [10, 15, 30, 60, 120];
+
+    /**
+     * One shared settings store for every entry point: the session panel and the
+     * header panel both read it and both write through it, so changes sync live.
+     */
+    const SETTINGS_KEY = 'voice-duplex.settings.v1';
+    const settingsListeners = new Set();
+    const settingsState = {
+      voice: DEFAULT_VOICE,
+      rate: DEFAULT_RATE,
+      lang: DEFAULT_LANG,
+      idle: DEFAULT_IDLE_SECONDS,
+    };
+    (function loadSettings() {
+      try {
+        const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null') || {};
+        const legacyVoice = localStorage.getItem(VOICE_KEY);
+        const legacyRate = Number(localStorage.getItem(RATE_KEY));
+        const legacyLang = localStorage.getItem(LANG_KEY);
+        const legacyIdle = Number(localStorage.getItem(IDLE_KEY));
+        const voice = stored.voice || legacyVoice;
+        if (voice && VOICE_OPTIONS.some((option) => option.id === voice)) settingsState.voice = voice;
+        const rate = Number.isFinite(stored.rate) ? stored.rate : legacyRate;
+        if (Number.isFinite(rate) && rate >= 1) settingsState.rate = rate;
+        const lang = stored.lang || legacyLang;
+        if (lang && LANGS.some((item) => item.id === lang)) settingsState.lang = lang;
+        const idle = IDLE_OPTIONS.includes(stored.idle) ? stored.idle : legacyIdle;
+        if (IDLE_OPTIONS.includes(idle)) settingsState.idle = idle;
+      } catch (error) { /* first run or storage disabled */ }
+    })();
+
+    function updateSettings(patch) {
+      Object.assign(settingsState, patch);
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settingsState)); } catch (error) { /* storage disabled */ }
+      for (const listener of settingsListeners) {
+        try { listener(); } catch (error) { /* listener failed */ }
+      }
+    }
+
+    /** Live view of the shared settings; every mounted panel re-renders on change. */
+    function useVoiceSettings() {
+      const [, force] = React.useState(0);
+      React.useEffect(() => {
+        const listener = () => force((count) => count + 1);
+        settingsListeners.add(listener);
+        return () => { settingsListeners.delete(listener); };
+      }, []);
+      return { ...settingsState };
+    }
     const DEFAULT_LANG = 'auto';
     const LANGS = [
       { id: 'auto', label: '自动' },
@@ -334,18 +383,11 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = React.useState('');
       const [level, setLevel] = React.useState(0);
       const [afterTurn, setAfterTurn] = React.useState(null);
-      const [voice, setVoice] = React.useState(() => {
-        try {
-          const stored = localStorage.getItem(VOICE_KEY);
-          return stored && VOICE_OPTIONS.some((option) => option.id === stored) ? stored : DEFAULT_VOICE;
-        } catch (error) { return DEFAULT_VOICE; }
-      });
-      const [rate, setRate] = React.useState(() => {
-        try {
-          const stored = Number(localStorage.getItem(RATE_KEY));
-          return Number.isFinite(stored) && stored >= 1 ? stored : DEFAULT_RATE;
-        } catch (error) { return DEFAULT_RATE; }
-      });
+      const shared = useVoiceSettings();
+      const voice = shared.voice;
+      const rate = shared.rate;
+      const lang = shared.lang;
+      const idleSeconds = shared.idle;
       const [wakeEnabled, setWakeEnabled] = React.useState(() => {
         try { return localStorage.getItem('voice-duplex.wake') === '1'; } catch (error) { return false; }
       });
@@ -354,20 +396,8 @@ window.__ModuleLoader__.load({
       });
       const wakeWordRef = React.useRef(wakeWord);
       wakeWordRef.current = wakeWord;
-      const [lang, setLang] = React.useState(() => {
-        try {
-          const stored = localStorage.getItem(LANG_KEY);
-          return stored && LANGS.some((item) => item.id === stored) ? stored : DEFAULT_LANG;
-        } catch (error) { return DEFAULT_LANG; }
-      });
       const langRef = React.useRef(lang);
       langRef.current = lang;
-      const [idleSeconds, setIdleSeconds] = React.useState(() => {
-        try {
-          const stored = Number(localStorage.getItem(IDLE_KEY));
-          return IDLE_OPTIONS.includes(stored) ? stored : DEFAULT_IDLE_SECONDS;
-        } catch (error) { return DEFAULT_IDLE_SECONDS; }
-      });
       const idleRef = React.useRef(idleSeconds);
       idleRef.current = idleSeconds;
       const rateRef = React.useRef(rate);
@@ -375,14 +405,12 @@ window.__ModuleLoader__.load({
       rateRef.current = rate;
       voiceRef.current = voice;
       const chooseVoice = (value) => {
-        setVoice(value);
-        try { localStorage.setItem(VOICE_KEY, value); } catch (error) { /* storage disabled */ }
+        updateSettings({ voice: value });
         stopSpeech();
-        speakText('你好，这是这个音色的效果。', value, rateRef.current, () => {});
+        speakText('你好，这是这个音色的效果。', value, rateRef.current, () => {}, (message) => { setStatus(message); });
       };
       const chooseRate = (value) => {
-        setRate(value);
-        try { localStorage.setItem(RATE_KEY, String(value)); } catch (error) { /* storage disabled */ }
+        updateSettings({ rate: value });
         stopSpeech();
         speakText('这个语速听起来如何？', voiceRef.current, value, () => {}, (message) => { setStatus(message); });
       };
@@ -1024,22 +1052,14 @@ window.__ModuleLoader__.load({
           h('span', { style: captionStyle }, '识别'),
           h('select', {
             value: lang,
-            onChange: (event) => {
-              const next = event.target.value;
-              setLang(next);
-              try { localStorage.setItem(LANG_KEY, next); } catch (error) { /* storage disabled */ }
-            },
+            onChange: (event) => { updateSettings({ lang: event.target.value }); },
             title: '语音识别语言',
             style: fieldStyle,
           }, LANGS.map((item) => h('option', { key: item.id, value: item.id }, item.label))),
           h('span', { style: captionStyle }, '静默'),
           h('select', {
             value: String(idleSeconds),
-            onChange: (event) => {
-              const next = Number(event.target.value);
-              setIdleSeconds(next);
-              try { localStorage.setItem(IDLE_KEY, String(next)); } catch (error) { /* storage disabled */ }
-            },
+            onChange: (event) => { updateSettings({ idle: Number(event.target.value) }); },
             title: '唤醒后多久没有声音就退出聆听',
             style: fieldStyle,
           }, IDLE_OPTIONS.map((seconds) => h('option', { key: String(seconds), value: String(seconds) }, seconds + ' 秒')))),
@@ -1085,30 +1105,11 @@ window.__ModuleLoader__.load({
     /** Compact settings entry in the global header: works without an open Session. */
     function HeaderSettings() {
       const [open, setOpen] = React.useState(false);
-      const [voice, setVoice] = React.useState(() => {
-        try {
-          const stored = localStorage.getItem(VOICE_KEY);
-          return stored && VOICE_OPTIONS.some((option) => option.id === stored) ? stored : DEFAULT_VOICE;
-        } catch (error) { return DEFAULT_VOICE; }
-      });
-      const [rate, setRate] = React.useState(() => {
-        try {
-          const stored = Number(localStorage.getItem(RATE_KEY));
-          return Number.isFinite(stored) && stored >= 1 ? stored : DEFAULT_RATE;
-        } catch (error) { return DEFAULT_RATE; }
-      });
-      const [lang, setLang] = React.useState(() => {
-        try {
-          const stored = localStorage.getItem(LANG_KEY);
-          return stored && LANGS.some((item) => item.id === stored) ? stored : DEFAULT_LANG;
-        } catch (error) { return DEFAULT_LANG; }
-      });
-      const [idle, setIdle] = React.useState(() => {
-        try {
-          const stored = Number(localStorage.getItem(IDLE_KEY));
-          return IDLE_OPTIONS.includes(stored) ? stored : DEFAULT_IDLE_SECONDS;
-        } catch (error) { return DEFAULT_IDLE_SECONDS; }
-      });
+      const shared = useVoiceSettings();
+      const voice = shared.voice;
+      const rate = shared.rate;
+      const lang = shared.lang;
+      const idle = shared.idle;
       const [keyDraft, setKeyDraft] = React.useState('');
       const [configured, setConfigured] = React.useState(true);
       const [message, setMessage] = React.useState('');
@@ -1176,27 +1177,39 @@ window.__ModuleLoader__.load({
             h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '音色'),
             h('select', {
               value: voice,
-              onChange: (event) => { setVoice(event.target.value); remember(VOICE_KEY, event.target.value); },
+              onChange: (event) => {
+                const next = event.target.value;
+                updateSettings({ voice: next });
+                stopSpeech();
+                setMessage('试听中…');
+                speakText('你好，这是这个音色的效果。', next, rate, () => { setMessage(''); }, (text) => { setMessage(text); });
+              },
               style: { ...fieldStyle, maxWidth: '200px' },
             }, VOICE_OPTIONS.map((option) => h('option', { key: option.id, value: option.id }, option.label)))),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
             h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '语速'),
             h('select', {
               value: String(rate),
-              onChange: (event) => { setRate(Number(event.target.value)); remember(RATE_KEY, event.target.value); },
+              onChange: (event) => {
+                const next = Number(event.target.value);
+                updateSettings({ rate: next });
+                stopSpeech();
+                setMessage('试听中…');
+                speakText('这个语速听起来如何？', voice, next, () => { setMessage(''); }, (text) => { setMessage(text); });
+              },
               style: fieldStyle,
             }, [1, 1.2, 1.35, 1.5, 1.75, 2].map((value) => h('option', { key: String(value), value: String(value) }, '×' + value))),
             h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '识别'),
             h('select', {
               value: lang,
-              onChange: (event) => { setLang(event.target.value); remember(LANG_KEY, event.target.value); },
+              onChange: (event) => { updateSettings({ lang: event.target.value }); },
               style: fieldStyle,
             }, LANGS.map((item) => h('option', { key: item.id, value: item.id }, item.label)))),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
             h('span', { style: { opacity: 0.6, minWidth: '32px' } }, '静默'),
             h('select', {
               value: String(idle),
-              onChange: (event) => { setIdle(Number(event.target.value)); remember(IDLE_KEY, event.target.value); },
+              onChange: (event) => { updateSettings({ idle: Number(event.target.value) }); },
               style: fieldStyle,
             }, IDLE_OPTIONS.map((seconds) => h('option', { key: String(seconds), value: String(seconds) }, seconds + ' 秒')))),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
