@@ -193,6 +193,17 @@ window.__ModuleLoader__.load({
     const DEFAULT_IDLE_SECONDS = 15;
     const IDLE_OPTIONS = [10, 15, 30, 60, 120];
 
+    const DEFAULT_LANG = 'auto';
+    const LANGS = [
+      { id: 'auto', label: '自动' },
+      { id: 'zh', label: '中文' },
+      { id: 'en', label: 'English' },
+      { id: 'yue', label: '粤语' },
+      { id: 'ja', label: '日语' },
+      { id: 'ko', label: '韩语' },
+    ];
+    const DEFAULT_WAKE_WORD = '大肥鱼';
+
     /**
      * One shared settings store for every entry point: the session panel and the
      * header panel both read it and both write through it, so changes sync live.
@@ -241,16 +252,6 @@ window.__ModuleLoader__.load({
       }, []);
       return { ...settingsState };
     }
-    const DEFAULT_LANG = 'auto';
-    const LANGS = [
-      { id: 'auto', label: '自动' },
-      { id: 'zh', label: '中文' },
-      { id: 'en', label: 'English' },
-      { id: 'yue', label: '粤语' },
-      { id: 'ja', label: '日语' },
-      { id: 'ko', label: '韩语' },
-    ];
-    const DEFAULT_WAKE_WORD = '大肥鱼';
 
     function normalizeSpeech(text) {
       return String(text || '')
@@ -1254,11 +1255,14 @@ window.__ModuleLoader__.load({
             order: 0,
             inject: () => actions,
           }, Panel));
-          // Global entry: available on the blank/new-session page too.
-          scope.slots.inject('conversation.header.leading', () => scope.slots.register({
-            name: 'conversation.header.leading',
-            id: 'voice-duplex-settings',
-          }, HeaderSettings));
+          // Global entry: available on the blank/new-session page too. A slot
+          // conflict here must never take the session panel down with it.
+          try {
+            scope.slots.inject('conversation.header.leading', () => scope.slots.register({
+              name: 'conversation.header.leading',
+              id: 'voice-duplex-settings',
+            }, HeaderSettings));
+          } catch (error) { /* header slot unavailable */ }
         });
         return () => { ui.dispose(); };
       },
