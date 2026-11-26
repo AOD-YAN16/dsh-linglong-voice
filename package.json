@@ -1,0 +1,31 @@
+{
+  "name": "@local/dsh-voice-duplex",
+  "version": "0.2.1",
+  "description": "语音对讲插件：语音/按钮唤醒、自动断句、语音回答（豆包 TTS 3.0）",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["dsh", "dsh-plugin", "voice", "tts", "speech"],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["index.js", "client.js", "cordis.patch.yml", "README.md"],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-experimental-voice-input-bundle": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-experimental-voice-input-bundle": { "optional": true }
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
