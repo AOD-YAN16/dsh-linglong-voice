@@ -38,19 +38,30 @@ const VOICES = [
 
 export const inject = ['webServer']
 
+/**
+ * Resolve the Doubao API Key.
+ *
+ * The stored file wins because it is what the settings panel writes. The
+ * environment is the fallback, so one machine can be provisioned once with
+ * VOLCENGINE_API_KEY and never be asked again. Nothing here can invent a key:
+ * it has to come from a Volcengine account with TTS 3.0 enabled.
+ */
 async function loadConfig() {
-  let raw
+  let parsed = {}
   try {
-    raw = await readFile(CONFIG_PATH, 'utf8')
+    parsed = JSON.parse(await readFile(CONFIG_PATH, 'utf8')) || {}
   } catch (error) {
-    // Migrate a config saved by the pre-rename bundle.
-    raw = await readFile(LEGACY_CONFIG_PATH, 'utf8')
+    // Migrate a config saved by the pre-rename bundle; a missing file is not
+    // fatal, because the key may come from the environment instead.
+    try { parsed = JSON.parse(await readFile(LEGACY_CONFIG_PATH, 'utf8')) || {} } catch (ignored) { parsed = {} }
   }
-  const parsed = JSON.parse(raw)
-  if (!parsed || typeof parsed.apiKey !== 'string' || parsed.apiKey.length === 0) {
-    throw new Error('missing apiKey in ' + CONFIG_PATH)
+  const stored = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : ''
+  const fromEnv = String(process.env.VOLCENGINE_API_KEY || process.env.DOUBAO_API_KEY || '').trim()
+  const apiKey = stored.length > 0 ? stored : fromEnv
+  if (apiKey.length === 0) {
+    throw new Error('missing apiKey: save one in ' + CONFIG_PATH + ' or export VOLCENGINE_API_KEY')
   }
-  return parsed
+  return { ...parsed, apiKey }
 }
 
 function json(value, status = 200) {
@@ -88,26 +99,40 @@ async function synthesize(text, voice, speed) {
   const decoder = new TextDecoder()
   const chunks = []
   let buffer = ''
+  const accept = (raw) => {
+    const line = raw.trim()
+    if (!line) return
+    let frame
+    try { frame = JSON.parse(line) } catch (error) { return }
+    if (frame.event === 'audio' && typeof frame.audio === 'string') {
+      chunks.push(Buffer.from(frame.audio, 'base64'))
+    } else if (frame.event === 'error') {
+      throw new Error('volcengine stream error: ' + JSON.stringify(frame.error).slice(0, 200))
+    }
+  }
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
     buffer += decoder.decode(value, { stream: true })
     let index
     while ((index = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, index).trim()
+      const line = buffer.slice(0, index)
       buffer = buffer.slice(index + 1)
-      if (!line) continue
-      let frame
-      try { frame = JSON.parse(line) } catch (error) { continue }
-      if (frame.event === 'audio' && typeof frame.audio === 'string') {
-        chunks.push(Buffer.from(frame.audio, 'base64'))
-      } else if (frame.event === 'error') {
-        throw new Error('volcengine stream error: ' + JSON.stringify(frame.error).slice(0, 200))
-      }
+      accept(line)
     }
   }
+  // The last frame may end without a newline; dropping it would truncate the audio.
+  buffer += decoder.decode()
+  accept(buffer)
   if (chunks.length === 0) throw new Error('volcengine returned no audio')
   return Buffer.concat(chunks)
+}
+
+/** Cut at a code-unit boundary that does not split a surrogate pair. */
+function clampText(text, max) {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
 }
 
 async function resource(request) {
@@ -126,9 +151,12 @@ async function resource(request) {
   const text = (url.searchParams.get('text') || '').trim()
   if (!text) return new Response('text required', { status: 400 })
   const voice = url.searchParams.get('voice') || VOICES[0].id
-  const speed = Number(url.searchParams.get('rate'))
+  // searchParams.get() is null when absent and Number(null) is 0, which used to
+  // clamp every rate-less request to half speed.
+  const rateParam = url.searchParams.get('rate')
+  const speed = rateParam === null || rateParam === '' ? 1 : Number(rateParam)
   try {
-    const audio = await synthesize(text.slice(0, 500), voice, speed)
+    const audio = await synthesize(clampText(text, 500), voice, speed)
     return new Response(audio, {
       headers: { 'content-type': 'audio/mpeg', 'content-length': String(audio.length), 'cache-control': 'no-store' },
     })
@@ -155,6 +183,21 @@ async function configHandler(req, res) {
     res.end()
     return
   }
+  // A write must come from this application's own page. `text/plain` would need no
+  // CORS preflight, so any site in the browser could otherwise replace the key.
+  const origin = req.headers.origin
+  if (typeof origin === 'string' && origin !== '') {
+    let originHost
+    try { originHost = new URL(origin).host } catch (error) { originHost = undefined }
+    if (originHost !== req.headers.host) {
+      send(403, { error: 'cross-origin write rejected' })
+      return
+    }
+  }
+  if (!String(req.headers['content-type'] || '').toLowerCase().includes('application/json')) {
+    send(415, { error: 'content-type must be application/json' })
+    return
+  }
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   let payload
@@ -179,7 +222,39 @@ async function configHandler(req, res) {
   }
 }
 
+/**
+ * Start the local recognizer as soon as the Host runs.
+ *
+ * The SenseVoice model is ~230 MB and only arrives on first use, so without this
+ * the first wake word waits for the download. Preparing from the Host means it
+ * happens even when no page is open. Set LINGLONG_VOICE_AUTOPREPARE=0 to skip.
+ */
+function warmRecognizer(ctx) {
+  if (process.env.LINGLONG_VOICE_AUTOPREPARE === '0') return
+  ctx.inject(['speechToText'], (scope) => {
+    let timer = 0
+    const prepare = (attempt) => {
+      timer = 0
+      try {
+        const providers = scope.speechToText.listProviders() || []
+        const provider = providers.find((item) => item.location === 'host-local') || providers[0]
+        // Providers register during their own activation, which may land after
+        // this one; a few retries cover that ordering.
+        if (!provider) {
+          if (attempt < 5) timer = setTimeout(() => prepare(attempt + 1), 2000)
+          return
+        }
+        scope.speechToText.prepare(provider.id)
+      } catch (error) { /* preparation is best effort, never fatal */ }
+    }
+    prepare(0)
+    // The retry loop must not outlive the plugin.
+    scope.effect(() => () => { if (timer) clearTimeout(timer) })
+  })
+}
+
 export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: ROUTE_PREFIX, resource }))
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: ROUTE_PREFIX + '/config', handler: configHandler }))
+  warmRecognizer(ctx)
 }
