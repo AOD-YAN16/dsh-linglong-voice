@@ -1,6 +1,6 @@
 {
   "name": "dsh-linglong-voice",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "玲珑语音（Linglong Voice）：DSH 语音对讲插件，语音唤醒、唤醒词打断、豆包 TTS 3.0 音色",
   "type": "module",
   "license": "MIT",
@@ -8,9 +8,11 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "cordis.patch.yml", "README.md"],
+  "files": ["index.js", "client.js", "cordis.patch.yml", "README.md", "locale/*.json", "icon.svg"],
   "peerDependencies": {
     "@deepseek-ai/dsh-experimental-voice-input-bundle": "*"
   },
@@ -23,7 +25,6 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-experimental-client-ui-voice-input",
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }

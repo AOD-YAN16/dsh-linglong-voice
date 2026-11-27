@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Linglong voice",
+    "description": "Voice conversation: open the mic entry in the top bar (or the voice bar under the composer) and click Start voice conversation. A pause of about 1.25 s sends the utterance, replies are spoken with Doubao TTS 3.0, and saying the wake word again while it talks interrupts playback. Recognition runs locally with SenseVoice (model about 230 MB, downloaded automatically when DSH starts); synthesis goes through Volcengine and needs a TTS 3.0 API key pasted in the panel, stored only on this machine in ~/.dsh/linglong-voice.json and never sent to the browser. The wake word defaults to 玲珑 and is editable; turning off Wake listening releases the microphone. 18 Mandarin voices, 1-2x speed, recognition language and silence timeout are set in the same panel."
+  }
+}
