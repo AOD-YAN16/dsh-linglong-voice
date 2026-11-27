@@ -196,6 +196,9 @@ window.__ModuleLoader__.load({
         done();
         return;
       }
+      // Some sentences played and a later one failed: say so instead of stopping
+      // mid-answer with no explanation.
+      if (problem) report('回答只念了一部分（' + problem + '）');
       done();
     }
 
@@ -217,7 +220,9 @@ window.__ModuleLoader__.load({
       { id: 'ja', label: '日语' },
       { id: 'ko', label: '韩语' },
     ];
-    const DEFAULT_WAKE_WORD = '大肥鱼';
+    const DEFAULT_WAKE_WORD = '玲珑';
+    /** Upstream's default. Stored unchanged means "never customised", so migrate it. */
+    const LEGACY_WAKE_WORD = '大肥鱼';
 
     /**
      * One shared settings store for every entry point: the session panel and the
@@ -311,7 +316,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Match the configured wake phrase, tolerating the one-character spelling
-     * drift local recognition produces (大肥鱼 → 大飞鱼 → 大肥渔).
+     * drift local recognition produces (玲珑 → 灵龙 / 玲龙).
      */
     function isWakeWord(text, word) {
       const value = normalizeSpeech(text);
@@ -326,6 +331,20 @@ window.__ModuleLoader__.load({
         }
       }
       return false;
+    }
+
+    /**
+     * Barge-in judge. Waking tolerates the phrase inside a sentence, but cutting
+     * the reply short must not fire on the reply itself — otherwise every time the
+     * assistant says its own name mid-sentence it interrupts itself. Only an
+     * utterance that is essentially the phrase counts.
+     */
+    function isBargeIn(text, word) {
+      const value = normalizeSpeech(text);
+      const target = normalizeSpeech(word);
+      if (!value || !target) return false;
+      if (value.length > target.length + 1) return false;
+      return isWakeWord(value, target);
     }
 
     /** Strip Markdown structure the synthesizer would read aloud verbatim. */
@@ -431,11 +450,23 @@ window.__ModuleLoader__.load({
         try {
           const stored = localStorage.getItem('linglong-voice.wake');
           if (stored !== null) return stored === '1';
-          return localStorage.getItem('voice-duplex.wake') === '1';
-        } catch (error) { return false; }
+          const legacy = localStorage.getItem('voice-duplex.wake');
+          // First run after install: wake listening starts on, so the plugin is
+          // usable without opening settings. The toggle writes '0' and sticks.
+          return legacy === null ? true : legacy === '1';
+        } catch (error) { return true; }
       });
       const [wakeWord, setWakeWord] = React.useState(() => {
-        try { return localStorage.getItem(WAKE_WORD_KEY) || DEFAULT_WAKE_WORD; } catch (error) { return DEFAULT_WAKE_WORD; }
+        try {
+          const stored = localStorage.getItem(WAKE_WORD_KEY);
+          // Absent, or still the upstream default: use this build's default and
+          // write it back. A phrase the user chose himself is left alone.
+          if (stored === null || stored === LEGACY_WAKE_WORD) {
+            localStorage.setItem(WAKE_WORD_KEY, DEFAULT_WAKE_WORD);
+            return DEFAULT_WAKE_WORD;
+          }
+          return stored;
+        } catch (error) { return DEFAULT_WAKE_WORD; }
       });
       const wakeWordRef = React.useRef(wakeWord);
       wakeWordRef.current = wakeWord;
@@ -490,7 +521,7 @@ window.__ModuleLoader__.load({
       const configuredFlag = useConfiguredFlag();
       const configured = configuredFlag !== false;
       const [saveMsg, setSaveMsg] = React.useState('');
-      const audioRef = React.useRef({ stream: null, context: null, recorder: null, raf: 0 });
+      const audioRef = React.useRef({ stream: null, context: null, recorder: null, raf: 0, pending: false });
       chatRef.current = chat;
 
       const release = React.useCallback(() => {
@@ -503,6 +534,7 @@ window.__ModuleLoader__.load({
         audio.stream = null;
         audio.context = null;
         audio.recorder = null;
+        audio.pending = false;
       }, []);
 
       const resume = React.useRef(() => {});
@@ -572,6 +604,8 @@ window.__ModuleLoader__.load({
             audio: { echoCancellation: true, noiseSuppression: true },
           });
         } catch (error) {
+          // Leave the flag off: otherwise the checkbox reads "on" while nothing listens.
+          wakeRef.current.active = false;
           setStatus('唤醒不可用：麦克风被拒绝');
           return;
         }
@@ -600,7 +634,7 @@ window.__ModuleLoader__.load({
             if (wakeRef.current.active) {
               setStatus('待唤醒 · 听到：' + (text ? text.trim() : '(空)'));
             }
-            if (wakeRef.current.active && isWakeWord(text, wakeWordRef.current)) {
+            if (wakeRef.current.active && isWakeWord(text, wakeWordRef.current || DEFAULT_WAKE_WORD)) {
               stopWake();
               activeRef.current = true;
               beep();
@@ -661,7 +695,7 @@ window.__ModuleLoader__.load({
               if (result && result.ok) text = String((result.value && result.value.text) || '');
             } catch (error) { text = ''; }
             if (!target.active || !activeRef.current) return;
-            if (isWakeWord(text, wakeWordRef.current)) { onInterrupt(); return; }
+            if (isBargeIn(text, wakeWordRef.current || DEFAULT_WAKE_WORD)) { onInterrupt(); return; }
           }
         };
         loop();
@@ -672,7 +706,10 @@ window.__ModuleLoader__.load({
         const now = Date.now();
         const previous = submissionLog.get(sessionKey);
         if (previous && previous.text === text && now - previous.at < 60000) {
-          setStatus('重复发送已拦截');
+          // Refusing a duplicate must not strand the loop in 'transcribing': hand
+          // the turn back to listening, which is what the user expects.
+          setStatus('重复发送已拦截，继续说');
+          resume.current();
           return;
         }
         submissionLog.set(sessionKey, { text, at: now });
@@ -724,6 +761,9 @@ window.__ModuleLoader__.load({
           resume.current();
           return;
         }
+        // The user may have stopped the conversation while the recognizer ran;
+        // a stopped turn must not deliver a sentence into the session.
+        if (!activeRef.current) return;
         setStatus('你说：' + text);
         await submitText(text);
       }, [transcribe, submitText]);
@@ -731,8 +771,11 @@ window.__ModuleLoader__.load({
       const capture = React.useCallback(async () => {
         if (!activeRef.current) return;
         // One capture at a time: a second loop would send the same sentence twice.
-        if (audioRef.current.recorder) return;
+        // `recorder` is only assigned after getUserMedia resolves, so a starting
+        // capture needs its own flag or two awaits can both pass this check.
+        if (audioRef.current.recorder || audioRef.current.pending) return;
         release();
+        audioRef.current.pending = true;
         setPhase('listening');
         setStatus('请说话…');
         setLevel(0);
@@ -743,6 +786,7 @@ window.__ModuleLoader__.load({
           }
           stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         } catch (error) {
+          audioRef.current.pending = false;
           activeRef.current = false;
           setPhase('error');
           let permission = '';
@@ -754,21 +798,44 @@ window.__ModuleLoader__.load({
             + String((error && error.message) || error) + permission);
           return;
         }
-        if (!activeRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
-        const context = new AudioContext();
-        const analyser = context.createAnalyser();
-        analyser.fftSize = 512;
-        context.createMediaStreamSource(stream).connect(analyser);
-        const buffer = new Float32Array(analyser.fftSize);
-        const chunks = [];
-        const recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = (event) => { if (event.data && event.data.size > 0) chunks.push(event.data); };
-        const stopped = new Promise((resolve) => { recorder.onstop = () => resolve(); });
-        recorder.start();
+        if (!activeRef.current) {
+          audioRef.current.pending = false;
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
+        // Everything after the microphone was granted must not fail silently: an
+        // exception here would hold the device open for the rest of the page.
+        let context;
+        let analyser;
+        let buffer;
+        let chunks;
+        let recorder;
+        let stopped;
+        try {
+          context = new AudioContext();
+          analyser = context.createAnalyser();
+          analyser.fftSize = 512;
+          context.createMediaStreamSource(stream).connect(analyser);
+          buffer = new Float32Array(analyser.fftSize);
+          chunks = [];
+          recorder = new MediaRecorder(stream);
+          recorder.ondataavailable = (event) => { if (event.data && event.data.size > 0) chunks.push(event.data); };
+          stopped = new Promise((resolve) => { recorder.onstop = () => resolve(); });
+          recorder.start();
+        } catch (error) {
+          audioRef.current.pending = false;
+          activeRef.current = false;
+          for (const track of stream.getTracks()) track.stop();
+          if (context && context.state !== 'closed') context.close().catch(() => {});
+          setPhase('error');
+          setStatus('无法开始录音: ' + String((error && error.message) || error));
+          return;
+        }
         const audio = audioRef.current;
         audio.stream = stream;
         audio.context = context;
         audio.recorder = recorder;
+        audio.pending = false;
         const startedAt = performance.now();
         let heardAt = 0;
         let heard = false;
@@ -852,6 +919,14 @@ window.__ModuleLoader__.load({
       };
 
       const ensureReady = async () => {
+        // Nothing to poll for when no recognizer is mounted; say it once instead of
+        // spinning through the preparation loop.
+        if (props.ready === false) {
+          activeRef.current = false;
+          setPhase('error');
+          setStatus('缺少官方语音识别包（@deepseek-ai/dsh-experimental-voice-input-bundle），语音对话不可用');
+          return;
+        }
         setPhase('preparing');
         setStatus('准备识别模型（首次会下载）…');
         let problem = '';
@@ -959,11 +1034,31 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => () => {
         activeRef.current = false;
+        // A pending settle timer would otherwise open the microphone and speak
+        // 1.5 s after the panel is already gone.
+        if (settleRef.current.timer) clearTimeout(settleRef.current.timer);
+        settleRef.current.timer = 0;
         release();
         stopSpeech();
         stopInterrupt();
         stopWake();
       }, [release, stopInterrupt, stopWake]);
+
+      // A session switch must not carry the live microphone into the next session:
+      // the composer stays mounted while the session underneath it changes.
+      const sessionRef = React.useRef(sessionKey);
+      React.useEffect(() => {
+        if (sessionRef.current === sessionKey) return;
+        sessionRef.current = sessionKey;
+        activeRef.current = false;
+        release();
+        stopSpeech();
+        stopInterrupt();
+        stopWake();
+        setPhase('off');
+        setStatus('');
+        setLevel(0);
+      }, [sessionKey, release, stopInterrupt, stopWake]);
 
       React.useEffect(() => {
         if (!primary || !wakeEnabled) return;
@@ -979,10 +1074,13 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!primary) return;
+        // Without a recognizer there is nothing to listen for: keep the microphone
+        // released instead of recording fifteen-second clips into a failing call.
+        if (props.ready === false) { stopWake(); return; }
         if (!wakeEnabled) { stopWake(); return; }
         if (phase === 'off' && !activeRef.current) startWake();
         else stopWake();
-      }, [primary, wakeEnabled, phase, startWake, stopWake]);
+      }, [primary, wakeEnabled, phase, startWake, stopWake, props.ready]);
 
       const toggle = () => {
         if (activeRef.current) {
@@ -1001,6 +1099,12 @@ window.__ModuleLoader__.load({
       };
 
       if (!primary) return null;
+
+      // No recognizer at all: say so instead of vanishing, which reads as "not installed".
+      if (props.ready === false) {
+        return h('div', { style: { padding: '6px 10px', fontSize: '12px', opacity: 0.9 } },
+          '玲珑语音：没找到官方语音识别包（@deepseek-ai/dsh-experimental-voice-input-bundle），面板先不显示。装好后刷新页面就能用。');
+      }
 
       const missing = [];
       if (!inputActions) missing.push('inputActions');
@@ -1278,11 +1382,12 @@ window.__ModuleLoader__.load({
     return {
       inject: ['remote', 'slots'],
       apply(ctx) {
-        // The panel needs the speech namespace, which the official voice-input
-        // bundle mounts. Injecting it here means a machine without that bundle
-        // shows no panel (documented in README).
-        const ui = ctx.inject(['remote.speech', 'slots'], (scope) => {
-          const actions = {
+        // The speech namespace comes from the official voice-input bundle. Track it
+        // separately from the slots so a machine without that bundle still gets a
+        // panel that says which package is missing, instead of nothing at all.
+        const speech = { current: null };
+        const bridge = ctx.inject(['remote.speech'], (scope) => {
+          speech.current = {
             transcribe: (request, signal) => scope.remote.speech.transcribe(request, signal),
             catalog: () => scope.remote.speech.catalog(),
             prepare: async () => {
@@ -1296,6 +1401,17 @@ window.__ModuleLoader__.load({
               }
               return '准备已受理 (id=' + id + ')';
             },
+          };
+          return () => { speech.current = null; };
+        });
+        const ui = ctx.inject(['slots'], (scope) => {
+          const unavailable = { ok: false, error: { message: '缺少语音识别包' } };
+          const actions = {
+            // Read by the panel at render time; false means no recognizer exists.
+            get ready() { return speech.current !== null; },
+            transcribe: (request, signal) => (speech.current ? speech.current.transcribe(request, signal) : Promise.resolve(unavailable)),
+            catalog: () => (speech.current ? speech.current.catalog() : Promise.resolve(unavailable)),
+            prepare: () => (speech.current ? speech.current.prepare() : Promise.resolve('缺少语音识别包')),
           };
           scope.slots.inject('conversation.composer.dock', () => scope.slots.register({
             name: 'conversation.composer.dock',
@@ -1312,7 +1428,7 @@ window.__ModuleLoader__.load({
             }, HeaderSettings));
           } catch (error) { /* header slot unavailable */ }
         });
-        return () => { ui.dispose(); };
+        return () => { bridge.dispose(); ui.dispose(); };
       },
     };
   },
